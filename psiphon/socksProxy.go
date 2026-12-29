@@ -20,7 +20,6 @@
 package psiphon
 
 import (
-	"crypto/subtle"
 	"net"
 	"strings"
 	"sync"
@@ -70,36 +69,7 @@ func NewSocksProxy(
 			return nil, errors.Trace(err)
 		}
 	}
-	socksListener := socks.NewSocksListener(listener)
-	socksListener.SetUsernamePasswordAuthRequired(func(remoteAddr net.Addr) bool {
-		if remoteAddr == nil {
-			return localProxyAuthRequired(config)
-		}
-		return localProxyAuthRequiredForClient(config, remoteAddr.String())
-	})
-	socksListener.SetUsernamePasswordValidator(func(username, password string) bool {
-		if !localProxyAuthRequired(config) {
-			return true
-		}
-		return subtle.ConstantTimeCompare([]byte(username), []byte(config.LocalProxyUsername)) == 1 &&
-			subtle.ConstantTimeCompare([]byte(password), []byte(config.LocalProxyPassword)) == 1
-	})
-	proxy = &SocksProxy{
-		config:                 config,
-		tunneler:               tunneler,
-		listener:               socksListener,
-		serveWaitGroup:         new(sync.WaitGroup),
-		openConns:              common.NewConns[net.Conn](),
-		stopListeningBroadcast: make(chan struct{}),
-	}
-	proxy.serveWaitGroup.Add(1)
-	go proxy.serve()
-	if config.UseUnixDomainSockets {
-		NoticeListeningSocksProxyUnixPath(config.LocalSocksProxyUnixPath)
-	} else {
-		NoticeListeningSocksProxyPort(proxy.listener.Addr().(*net.TCPAddr).Port)
-	}
-	return proxy, nil
+	return newSocksProxy(config, tunneler, listener), nil
 }
 
 // Close terminates the listener and waits for the accept loop

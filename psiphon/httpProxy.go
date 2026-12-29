@@ -41,7 +41,6 @@ import (
 
 	"github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common"
 	"github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common/errors"
-	"github.com/Psiphon-Labs/psiphon-tunnel-core/psiphon/common/parameters"
 	"github.com/grafov/m3u8"
 )
 
@@ -119,104 +118,7 @@ func NewHttpProxy(
 		}
 	}
 
-	tunneledDialer := func(_, addr string) (conn net.Conn, err error) {
-		// downstreamConn is not set in this case, as there is not a fixed
-		// association between a downstream client connection and a particular
-		// tunnel.
-		return tunneler.Dial(addr, nil)
-	}
-	directDialer := func(_, addr string) (conn net.Conn, err error) {
-		return tunneler.DirectDial(addr)
-	}
-
-	p := config.GetParameters().Get()
-	responseHeaderTimeout := p.Duration(parameters.HTTPProxyOriginServerTimeout)
-	maxIdleConnsPerHost := p.Int(parameters.HTTPProxyMaxIdleConnectionsPerHost)
-
-	// TODO: could HTTP proxy share a tunneled transport with URL proxy?
-	// For now, keeping them distinct just to be conservative.
-	httpProxyTunneledRelay := &http.Transport{
-		Dial:                  tunneledDialer,
-		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
-		ResponseHeaderTimeout: responseHeaderTimeout,
-	}
-
-	// Note: URL proxy relays use http.Client for upstream requests, so
-	// redirects will be followed. HTTP proxy should not follow redirects
-	// and simply uses http.Transport directly.
-
-	urlProxyTunneledRelay := &http.Transport{
-		Dial:                  tunneledDialer,
-		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
-		ResponseHeaderTimeout: responseHeaderTimeout,
-	}
-	urlProxyTunneledClient := &http.Client{
-		Transport: urlProxyTunneledRelay,
-		Jar:       nil, // TODO: cookie support for URL proxy?
-
-		// Leaving original value in the note below:
-		// Note: don't use this timeout -- it interrupts downloads of large response bodies
-		//Timeout:   HTTP_PROXY_ORIGIN_SERVER_TIMEOUT,
-	}
-
-	urlProxyDirectRelay := &http.Transport{
-		Dial:                  directDialer,
-		MaxIdleConnsPerHost:   maxIdleConnsPerHost,
-		ResponseHeaderTimeout: responseHeaderTimeout,
-	}
-	urlProxyDirectClient := &http.Client{
-		Transport: urlProxyDirectRelay,
-		Jar:       nil,
-	}
-
-	// In Unix domain socket mode there is no IP:port; listenIP/listenPort are
-	// left as zero values. The URL proxy M3U8 rewrite, which depends on an
-	// IP:port to construct rewritten URLs, is not supported in this mode.
-	var proxyIP string
-	var proxyPort int
-	if !config.UseUnixDomainSockets {
-		var proxyPortString string
-		proxyIP, proxyPortString, _ = net.SplitHostPort(listener.Addr().String())
-		proxyPort, _ = strconv.Atoi(proxyPortString)
-	}
-
-	proxy = &HttpProxy{
-		config:                 config,
-		tunneler:               tunneler,
-		listener:               listener,
-		serveWaitGroup:         new(sync.WaitGroup),
-		httpProxyTunneledRelay: httpProxyTunneledRelay,
-		urlProxyTunneledRelay:  urlProxyTunneledRelay,
-		urlProxyTunneledClient: urlProxyTunneledClient,
-		urlProxyDirectRelay:    urlProxyDirectRelay,
-		urlProxyDirectClient:   urlProxyDirectClient,
-		responseHeaderTimeout:  responseHeaderTimeout,
-		openConns:              common.NewConns[net.Conn](),
-		stopListeningBroadcast: make(chan struct{}),
-		listenIP:               proxyIP,
-		listenPort:             proxyPort,
-	}
-	proxy.serveWaitGroup.Add(1)
-	go proxy.serve()
-
-	// TODO: NoticeListeningHttpProxyPort is emitted after net.Listen
-	// but before go proxy.server() and httpServer.Serve(), and this
-	// appears to cause client connections to the HTTP proxy to fail
-	// (in controller_test.go, only when a tunnel is established very quickly
-	// and NoticeTunnels is emitted and the client makes a request -- all
-	// before the proxy.server() goroutine runs).
-	// This condition doesn't arise in Go 1.4, just in Go tip (pre-1.5).
-	// Note that httpServer.Serve() blocks so the fix can't be to emit
-	// NoticeListeningHttpProxyPort after that call.
-	// Also, check the listen backlog queue length -- shouldn't it be possible
-	// to enqueue pending connections between net.Listen() and httpServer.Serve()?
-	if config.UseUnixDomainSockets {
-		NoticeListeningHttpProxyUnixPath(config.LocalHttpProxyUnixPath)
-	} else {
-		NoticeListeningHttpProxyPort(proxy.listenPort)
-	}
-
-	return proxy, nil
+	return newHttpProxy(config, tunneler, listener), nil
 }
 
 // Close terminates the HTTP server.

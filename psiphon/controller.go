@@ -474,22 +474,35 @@ func (controller *Controller) Run(ctx context.Context) {
 
 	if !controller.config.DisableTunnels {
 
-		if !controller.config.DisableLocalSocksProxy {
-			socksProxy, err := NewSocksProxy(controller.config, controller, listenIP)
+		mixedProxy := !controller.config.UseUnixDomainSockets &&
+			!controller.config.DisableLocalSocksProxy &&
+			!controller.config.DisableLocalHTTPProxy &&
+			controller.config.LocalSocksProxyPort == controller.config.LocalHttpProxyPort
+		if mixedProxy {
+			proxy, err := NewMixedProxy(controller.config, controller, listenIP)
 			if err != nil {
-				NoticeError("error initializing local SOCKS proxy: %v", errors.Trace(err))
+				NoticeError("error initializing mixed local proxy: %v", errors.Trace(err))
 				return
 			}
-			defer socksProxy.Close()
-		}
+			defer proxy.Close()
+		} else {
+			if !controller.config.DisableLocalSocksProxy {
+				socksProxy, err := NewSocksProxy(controller.config, controller, listenIP)
+				if err != nil {
+					NoticeError("error initializing local SOCKS proxy: %v", errors.Trace(err))
+					return
+				}
+				defer socksProxy.Close()
+			}
 
-		if !controller.config.DisableLocalHTTPProxy {
-			httpProxy, err := NewHttpProxy(controller.config, controller, listenIP)
-			if err != nil {
-				NoticeError("error initializing local HTTP proxy: %v", errors.Trace(err))
-				return
+			if !controller.config.DisableLocalHTTPProxy {
+				httpProxy, err := NewHttpProxy(controller.config, controller, listenIP)
+				if err != nil {
+					NoticeError("error initializing local HTTP proxy: %v", errors.Trace(err))
+					return
+				}
+				defer httpProxy.Close()
 			}
-			defer httpProxy.Close()
 		}
 
 		if controller.config.EnableUpgradeDownload {
